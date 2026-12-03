@@ -93,11 +93,13 @@ extract_source() {
 
 usage() {
     cat <<USAGE
-Usage: $0 {fetch|kernel|image|audit}
+Usage: $0 {fetch|kernel|image [--provision]|audit}
 
   fetch   Download and verify pinned build inputs.
   kernel  Cross-compile the X5 kernel and profile assets as a regular user.
   image   Assemble a microSD candidate as root in the build VM.
+          Use --provision to set an administrator password and enable SSH.
+          The peripherals profile also prompts for Wi-Fi credentials.
   audit   Verify a candidate and optionally scan it with OVAL_FILE.
 
 PROFILE defaults to base. Use PROFILE=peripherals for Wi-Fi, IMX219, and BPU.
@@ -116,14 +118,15 @@ case "${1:-}" in
         build_kernel
         ;;
     image)
+        [[ $# -eq 1 || ( $# -eq 2 && $2 == --provision ) ]] || die "Usage: $0 image [--provision]"
         if [[ ${RDKX5_PRIVATE_MOUNTS:-} != 1 ]]; then
             [[ $EUID -eq 0 ]] || die "Run image assembly as root inside the isolated build VM"
             require unshare
             export RDKX5_PRIVATE_MOUNTS=1
-            exec unshare --mount --propagation private -- "$project/build.sh" image
+            exec unshare --mount --propagation private -- "$project/build.sh" "$@"
         fi
         source scripts/image.sh
-        build_image
+        build_image "${2:-}"
         ;;
     audit)
         source scripts/audit.sh

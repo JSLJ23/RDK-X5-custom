@@ -30,7 +30,7 @@ and opaque components require their own review.
 | NAND boot firmware and SoC ROM | Record the firmware version from the board's boot log. The image audit covers software on the microSD card. |
 | Wi-Fi firmware | The peripheral image includes opaque AIC8800 and Broadcom radio files. Identify the chipset and firmware loaded by the board, then test association and traffic. |
 | BPU kernel module | The module wraps a pinned precompiled D-Robotics object. Review its symbols and interfaces, then record module load and inference on the board. |
-| BPU user libraries | `libcnn_intf.so.1` and `libdnn.so` import `system()`. Static review found a process-signalling command and diagnostic snapshot shell calls in `libcnn_intf.so.1`. Verify when those paths run. The smoke test runs as `rdk` in a private network namespace. |
+| BPU user libraries | `libcnn_intf.so.1` and `libdnn.so` import `system()`. Static review found a process-signalling command and diagnostic snapshot shell calls in `libcnn_intf.so.1`. Verify when those paths run. The smoke test runs as the board administrator in a private network namespace. |
 | X5 kernel and vendor source | Reconcile the vendor delta with Linux 6.1 stable fixes and vendor advisories, including applicable high and critical CVEs. |
 
 ## Repeat the host audit

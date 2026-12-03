@@ -122,8 +122,12 @@ unlocked = [
     for entry in shadow.read_text().splitlines()
     if not entry.split(":", 2)[1].startswith(("!", "*"))
 ]
-if unlocked:
-    raise SystemExit(f"Accounts unexpectedly have unlocked passwords: {unlocked}")
+expected_unlocked = []
+if os.environ.get("RDK_IMAGE_PROVISION"):
+    state = root / "var/lib/rdkx5/console-provisioned"
+    expected_unlocked = [state.read_text().strip()]
+if unlocked != expected_unlocked:
+    raise SystemExit(f"Expected unlocked accounts {expected_unlocked}, found {unlocked}")
 
 write_json(
     "image-inventory.json",

@@ -14,7 +14,7 @@ SOURCES
 }
 
 configure_rootfs() {
-    local rootfs=$1 stage=$2
+    local rootfs=$1 stage=$2 profile=$3 provision=$4
     local -a mounted=()
     trap 'for ((i=${#mounted[@]}-1; i>=0; --i)); do umount "${mounted[i]}"; done' EXIT
     mount --bind /dev "$rootfs/dev"
@@ -61,11 +61,19 @@ APT
     local apt=(env APT_CONFIG="$apt_state/apt.conf" apt-get)
     "${apt[@]}" -o APT::Update::Error-Mode=any update
     "${apt[@]}" -y --no-install-recommends upgrade
-    "${apt[@]}" -y --no-install-recommends install \
+    local packages=(
         ca-certificates systemd-sysv udev dbus dbus-user-session systemd-resolved \
         systemd-timesyncd sudo kmod iproute2 iputils-ping network-manager \
         wpasupplicant wireless-regdb v4l-utils e2fsprogs libstdc++6
+    )
+    if [[ -n "$provision" ]]; then
+        packages+=(openssh-server)
+    fi
+    "${apt[@]}" -y --no-install-recommends install "${packages[@]}"
     chroot "$rootfs" passwd -l root
+    if [[ "$profile" == peripherals ]]; then
+        chroot "$rootfs" groupadd --system rdkx5-bpu
+    fi
     local package_audit
     package_audit=$(chroot "$rootfs" dpkg --audit)
     [[ -z "$package_audit" ]] || die "Ubuntu package configuration is incomplete"
@@ -92,15 +100,60 @@ APT
 LLMNR=no
 MulticastDNS=no
 RESOLVED
-    install -D -m 0755 scripts/first-login "$rootfs/usr/local/sbin/rdkx5-first-login"
-    install -D -m 0644 config/rdkx5-first-login.service \
-        "$rootfs/etc/systemd/system/rdkx5-first-login.service"
     systemctl --root="$rootfs" enable NetworkManager.service systemd-resolved.service \
-        systemd-timesyncd.service serial-getty@ttyS0.service rdkx5-first-login.service
+        systemd-timesyncd.service serial-getty@ttyS0.service
+    if [[ -n "$provision" ]]; then
+        provision_rootfs "$rootfs" "$profile"
+    else
+        install -D -m 0755 scripts/first-login "$rootfs/usr/local/sbin/rdkx5-first-login"
+        install -D -m 0644 config/rdkx5-first-login.service \
+            "$rootfs/etc/systemd/system/rdkx5-first-login.service"
+        systemctl --root="$rootfs" enable rdkx5-first-login.service
+    fi
     systemctl --root="$rootfs" set-default multi-user.target
     umount "$rootfs/proc" "$rootfs/dev"
     trap - EXIT
 }
+
+provision_rootfs() (
+    set +x
+    local rootfs=$1 profile=$2 username password confirmation groups=sudo
+    local LC_ALL=C
+    IFS= read -r -p 'Administrator username [rdk]: ' username || die "Could not read username"
+    username=${username:-rdk}
+    [[ "$username" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Invalid Linux username"
+    IFS= read -rs -p "Password for $username: " password || die "Could not read password"
+    printf '\n' >&2
+    IFS= read -rs -p 'Confirm administrator password: ' confirmation || die "Could not read password"
+    printf '\n' >&2
+    [[ -n "$password" && "$password" == "$confirmation" ]] || die "Use a nonempty, matching password"
+    if [[ "$profile" == peripherals ]]; then
+        groups+=,rdkx5-bpu
+    fi
+    chroot "$rootfs" useradd --create-home --shell /bin/bash --groups "$groups" -- "$username"
+    printf '%s:%s\n' "$username" "$password" | chroot "$rootfs" chpasswd
+    unset password confirmation
+
+    if [[ "$profile" == peripherals ]]; then
+        (umask 077; python3 scripts/provision-wifi.py "$rootfs/etc/NetworkManager/system-connections")
+    fi
+
+    install -d -m 0755 "$rootfs/etc/ssh/sshd_config.d" "$rootfs/var/lib/rdkx5" \
+        "$rootfs/etc/systemd/system/sshd-keygen.service.d"
+    cat > "$rootfs/etc/ssh/sshd_config.d/10-rdkx5.conf" <<'SSH'
+PasswordAuthentication yes
+PermitRootLogin no
+SSH
+    # Let OpenSSH generate missing keys even if an earlier boot was interrupted.
+    rm -f -- "$rootfs/etc/ssh"/ssh_host_*_key{,.pub}
+    cat > "$rootfs/etc/systemd/system/sshd-keygen.service.d/10-rdkx5.conf" <<'KEYGEN'
+[Unit]
+ConditionFirstBoot=
+KEYGEN
+    systemctl --root="$rootfs" disable ssh.socket
+    systemctl --root="$rootfs" enable ssh.service sshd-keygen.service
+    printf '%s\n' "$username" > "$rootfs/var/lib/rdkx5/console-provisioned"
+)
 
 reuse_base_rootfs() {
     local rootfs=$1 stage=$2
@@ -116,6 +169,10 @@ reuse_base_rootfs() {
     mkdir -p "$mountpoint"
     if ! mount -t ext4 -o loop,ro,noload,offset=272629760 "$base/$base_name" "$mountpoint"; then
         printf '%s\n' "Rebuilding the signed userspace because the base image could not be mounted"
+        return 1
+    fi
+    if [[ -e "$mountpoint/var/lib/rdkx5/console-provisioned" ]]; then
+        umount "$mountpoint" || die "Could not unmount the base image"
         return 1
     fi
     rsync -aHAX --numeric-ids --exclude='/boot/' --exclude='/usr/lib/modules/' \
@@ -158,6 +215,8 @@ PARTITIONS
 
 build_image() (
     [[ $EUID -eq 0 ]] || die "Run image assembly as root inside the isolated build VM"
+    local provision=$1
+    [[ -z "$provision" || -t 0 ]] || die "Run image --provision in an interactive terminal"
     require gpgv sha256sum chroot systemctl sfdisk mkfs.vfat mcopy mkfs.ext4 \
         e2fsck mkimage zstd rsync getcap python3 apt-get dpkg-query flock
     local profile=${PROFILE:-base}
@@ -183,20 +242,24 @@ build_image() (
     name=rdkx5-ubuntu-26.04.1-arm64-$profile
     image=$artifacts/$name.img
     mkdir -p -- "$rootfs" "$artifacts"
-    if [[ "$profile" != peripherals ]] || ! reuse_base_rootfs "$rootfs" "$stage"; then
+    if [[ "$profile" == peripherals && -z "$provision" ]] && reuse_base_rootfs "$rootfs" "$stage"; then
+        chroot "$rootfs" groupadd --system rdkx5-bpu
+    else
         tar --extract --gzip --same-owner --same-permissions --xattrs --acls \
             --file "$inputs/$ubuntu_tar" --directory "$rootfs"
-        (configure_rootfs "$rootfs" "$stage")
+        (configure_rootfs "$rootfs" "$stage" "$profile" "$provision")
     fi
     rsync -a --chown=root:root -- "$kernel/boot/" "$rootfs/boot/"
     install -d -- "$rootfs/lib/modules"
     rsync -a --chown=root:root -- "$kernel/lib/modules/" "$rootfs/lib/modules/"
     if [[ "$profile" == peripherals ]]; then
-        chroot "$rootfs" groupadd --system rdkx5-bpu
         install -D -m 0644 config/70-rdkx5-bpu.rules \
             "$rootfs/etc/udev/rules.d/70-rdkx5-bpu.rules"
         rsync -a --chown=root:root -- "$kernel/peripherals/" "$rootfs/"
         install -m 0644 config/assets.tsv "$artifacts/bpu-inputs.tsv"
+    fi
+    if [[ -n "$provision" ]]; then
+        umask 077
     fi
     mkimage -A arm -T script -C none -n 'RDK X5 Ubuntu' \
         -d config/boot.cmd "$rootfs/boot/boot.scr"
@@ -211,9 +274,12 @@ build_image() (
     printf '%s\t%s\n' "$ubuntu_tar" "$ubuntu_sha" snapshot "$snapshot" > "$artifacts/ubuntu-inputs.tsv"
     (cd "$artifacts" && sha256sum -- "$name.img" "$name.img.zst" > SHA256SUMS)
 
-    RDK_IMAGE_PROFILE=$profile python3 scripts/inventory.py "$rootfs" "$artifacts"
+    RDK_IMAGE_PROFILE=$profile RDK_IMAGE_PROVISION=$provision \
+        python3 scripts/inventory.py "$rootfs" "$artifacts"
     publish=$(mktemp -d -- "$output/.candidate.XXXXXX")
-    chmod 0755 "$publish"
+    if [[ -z "$provision" ]]; then
+        chmod 0755 "$publish"
+    fi
     rsync -rt --sparse -- "$artifacts/" "$publish/"
     if [[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]]; then
         chown -R -- "$SUDO_UID:$SUDO_GID" "$publish"

@@ -5,34 +5,22 @@ board. The images combine Ubuntu Base 26.04.1 with a pinned X5 Linux 6.1.83
 kernel and upstream security backports. The board uses its existing NAND boot
 firmware.
 
-## Images
+## Profiles
 
-| Profile | Includes | Raw image path after building |
-| --- | --- | --- |
-| `base` | Serial console, USB, and Ethernet | `dist/base/rdkx5-ubuntu-26.04.1-arm64-base.img` |
-| `peripherals` | Base features, Wi-Fi, opt-in IMX219 on CAM0, and a BPU smoke test | `dist/peripherals/rdkx5-ubuntu-26.04.1-arm64-peripherals.img` |
+| Profile | Network |
+| --- | --- |
+| `base` | Ethernet |
+| `peripherals` | Wi-Fi and Ethernet |
 
-Start with the base image for the first boot test. Both profiles are candidates
-pending [on-board validation and security review](SECURITY.md).
+Both profiles include USB. The peripheral profile adds opt-in IMX219 support on
+CAM0 and a BPU smoke test. Both profiles are candidates pending
+[on-board validation and security review](SECURITY.md).
 
-## Flash and boot
+## Build a headless image
 
-1. From the image directory, run `sha256sum -c SHA256SUMS` to verify the files.
-2. Copy the raw `.img` to Windows and select it in Rufus. On WSL, run
-   `explorer.exe .` from the image directory to open it in Windows File Explorer.
-3. Select a spare microSD card of at least 16 GB. Check the device in Rufus
-   before writing.
-4. With the board powered off, insert the card and connect the debug serial
-   port at 115200 baud. On first boot, set a password for the local `rdk`
-   administrator. Subsequent boots use the regular login prompt.
-5. Run `nmcli device status` to check the network. Ethernet uses DHCP.
-   On the peripheral image, join Wi-Fi with
-   `sudo nmcli --ask device wifi connect 'your-ssid'`.
-   Run `sudo apt-get update` to verify access to the signed Ubuntu feeds.
-
-To roll back, power off and put the stock microSD card back in the board.
-
-## Build
+Use `--provision` to set up the administrator and enable SSH in the image.
+With the peripheral profile, you can also save Wi-Fi credentials before
+flashing. First-boot login is over SSH.
 
 Use a disposable Ubuntu build VM with at least 20 GB of free space. The
 following packages cover cross-compiling and image assembly on Ubuntu 26.04
@@ -47,24 +35,50 @@ sudo apt-get install build-essential gcc-11-aarch64-linux-gnu \
   libcap2-bin device-tree-compiler python3-pil
 ```
 
-Run from the checkout. Fetch and cross-compile as a regular user. Image assembly
-needs root access inside the build VM.
+Run these commands from the checkout in an interactive terminal in the build
+VM. They build a peripheral image for use over Wi-Fi.
 
 ```bash
 ./build.sh fetch
-JOBS=8 ./build.sh kernel
-sudo ./build.sh image
-./build.sh audit
+PROFILE=peripherals JOBS=8 ./build.sh kernel
+sudo env PROFILE=peripherals OUTPUT_DIR=.build/personalized ./build.sh image --provision
+PROFILE=peripherals OUTPUT_DIR=.build/personalized ./build.sh audit
 ```
 
-Use the same stages for the peripheral profile after preparing the base
-candidate.
+At the build prompts, enter the username and password you want to use for SSH,
+then enter your Wi-Fi SSID and WPA Personal password. Password entry is hidden.
+Leave the SSID blank to use Ethernet with the peripheral profile, or use
+`PROFILE=base` in all three profile-specific commands to build an Ethernet-only
+image. Keep the raw and compressed images private because they contain the
+account password hash and any saved Wi-Fi credential.
+
+## Flash and connect over SSH
+
+1. Open `.build/personalized/peripherals/` or `.build/personalized/base/` for the
+   profile you built. Run `sha256sum -c SHA256SUMS` to verify the files.
+2. Copy the raw `.img` to Windows and select it in Rufus. On WSL, run
+   `explorer.exe .` from the image directory to open it in Windows File Explorer.
+3. Select a spare microSD card of at least 16 GB. Check the device in Rufus
+   before writing.
+4. With the board powered off, insert the card. If using Ethernet, plug in the
+   network cable. Power on the board. On first boot, the board attempts to
+   join the saved Wi-Fi network if configured, uses DHCP to get an IP address,
+   and generates its SSH host keys.
+5. Find `rdkx5` in your router's DHCP leases. From your computer on the same
+   network, connect using your configured username and the board's IP address.
 
 ```bash
-PROFILE=peripherals JOBS=8 ./build.sh kernel
-sudo env PROFILE=peripherals ./build.sh image
-PROFILE=peripherals ./build.sh audit
+ssh yourname@BOARD_IP
 ```
+
+Enter your account password for SSH. From the SSH session, run
+`nmcli device status` to check the network and `sudo apt-get update` to verify
+access to the signed Ubuntu feeds. Use `sudo -i` with the same account password
+when you need a root shell.
+
+To roll back, power off and put the stock microSD card back in the board.
+
+## Build settings
 
 An Ubuntu 26.04 ARM64 VM can run the image stage directly. Give it a copy of the
 checkout, `.build/inputs/`, and `.build/kernel/` from the cross-compile host.
@@ -78,6 +92,9 @@ Install the image and audit tools in that VM.
 | `OUTPUT_DIR` | `dist` | Store each candidate under its profile name. Use a new output directory for a rebuild. |
 | `OVAL_FILE` | Unset | Pass an absolute path to decompressed Canonical OVAL XML for the audit stage. |
 
+An image built without `--provision` uses first-boot enrollment for `rdk` over
+the debug serial console at 115200 baud.
+
 ## Build inputs and outputs
 
 [Source pins](config/sources.tsv) record vendor commits and archive digests.
@@ -86,10 +103,10 @@ Install the image and audit tools in that VM.
 snapshot used during assembly. On-device APT uses the live signed Ubuntu feeds.
 Host tool versions can affect the output bytes.
 
-Each `dist/<profile>/` directory contains the raw and Zstandard-compressed
-images, checksums, package and kernel manifests, a CycloneDX SBOM, and audit
-reports. Git ignores `.build/` and `dist/`. When using custom output paths,
-keep generated files outside the checkout.
+Each `<OUTPUT_DIR>/<profile>/` directory contains the raw and
+Zstandard-compressed images, checksums, package and kernel manifests, a
+CycloneDX SBOM, and audit reports. Git ignores `.build/` and `dist/`. When using
+custom output paths, keep generated files outside the checkout.
 
 ## Peripheral checks
 
@@ -105,13 +122,13 @@ v4l2-ctl -d /dev/videoN --stream-mmap --stream-count=1 --stream-to=frame.raw
 
 Remove `/boot/enable-imx219-cam0` and reboot to return to the default device tree.
 
-Run the BPU smoke test as the provisioned `rdk` account in a private network
-namespace. The expected result for the pinned MobileNetV4 fixture is ImageNet
-class 24.
+Run the BPU smoke test while logged in as the board administrator. The command
+runs the test as that account in a private network namespace. The expected
+result for the pinned MobileNetV4 fixture is ImageNet class 24.
 
 ```bash
 sudo systemd-run --wait --pipe \
-  -p User=rdk -p PrivateNetwork=yes -p NoNewPrivileges=yes \
+  -p "User=$(id -un)" -p PrivateNetwork=yes -p NoNewPrivileges=yes \
   -p ProtectSystem=strict -p ProtectHome=yes \
   /usr/local/bin/rdkx5-bpu-smoke
 ```
