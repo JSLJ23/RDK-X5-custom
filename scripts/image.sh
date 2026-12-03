@@ -1,15 +1,13 @@
 # Sourced by build.sh.
 write_ubuntu_sources() {
-    local destination=$1 uri=$2 expiry=$3
-    local keyring=${4:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}
+    local destination=$1 keyring=${2:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}
     cat > "$destination" <<SOURCES
 Types: deb
-URIs: $uri
+URIs: $ubuntu_archive
 Suites: resolute resolute-updates resolute-security
 Components: main restricted universe
 Architectures: arm64
 Signed-By: $keyring
-Check-Valid-Until: $expiry
 SOURCES
 }
 
@@ -34,7 +32,7 @@ configure_rootfs() {
     install -d "$apt_state/lists/partial" "$apt_state/archives/partial" \
         "$apt_state/apt.conf.d" "$apt_state/sources.list.d"
     install -m 0644 "${BUILD_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}" "$apt_state/build-ca.crt"
-    write_ubuntu_sources "$apt_state/build.sources" "https://snapshot.ubuntu.com/ubuntu/$snapshot" no \
+    write_ubuntu_sources "$apt_state/build.sources" \
         "$rootfs/usr/share/keyrings/ubuntu-archive-keyring.gpg"
     cat > "$apt_state/apt.conf" <<APT
 Dir::Etc::parts "$apt_state/apt.conf.d";
@@ -50,6 +48,7 @@ Dir::Cache::srcpkgcache "";
 APT::Architecture "arm64";
 #clear APT::Architectures;
 APT::Architectures { "arm64"; };
+APT::Get::Always-Include-Phased-Updates "true";
 Acquire::https::CaInfo "$apt_state/build-ca.crt";
 Acquire::Languages "none";
 DPkg::Use-Pty "0";
@@ -60,7 +59,7 @@ APT
     export DEBIAN_FRONTEND=noninteractive
     local apt=(env APT_CONFIG="$apt_state/apt.conf" apt-get)
     "${apt[@]}" -o APT::Update::Error-Mode=any update
-    "${apt[@]}" -y --no-install-recommends upgrade
+    "${apt[@]}" -y --no-install-recommends --with-new-pkgs upgrade
     local packages=(
         ca-certificates systemd-sysv udev dbus dbus-user-session systemd-resolved \
         systemd-timesyncd sudo kmod iproute2 iputils-ping network-manager \
@@ -86,8 +85,7 @@ APT
     find "$rootfs/var/lib/apt/lists" -maxdepth 1 -type f -delete
     rm -f -- "$rootfs/var/lib/systemd/random-seed"
     truncate -s 0 "$rootfs/etc/machine-id"
-    write_ubuntu_sources "$rootfs/etc/apt/sources.list.d/ubuntu.sources" \
-        https://ports.ubuntu.com/ubuntu-ports yes
+    write_ubuntu_sources "$rootfs/etc/apt/sources.list.d/ubuntu.sources"
 
     printf '%s\n' rdkx5 > "$rootfs/etc/hostname"
     printf '%s\n' '127.0.0.1 localhost' '127.0.1.1 rdkx5' '::1 localhost ip6-localhost ip6-loopback' \
@@ -155,35 +153,6 @@ KEYGEN
     printf '%s\n' "$username" > "$rootfs/var/lib/rdkx5/console-provisioned"
 )
 
-reuse_base_rootfs() {
-    local rootfs=$1 stage=$2
-    local base=$output/base
-    local base_name=rdkx5-ubuntu-26.04.1-arm64-base.img
-    local mountpoint=$stage/base-root
-    [[ -r "$base/ubuntu-inputs.tsv" && -r "$base/$base_name" ]] || return 1
-    [[ -r "$base/SHA256SUMS" && -r "$base/ubuntu-packages.tsv" ]] || return 1
-    grep -Fqx "$(printf 'snapshot\t%s' "$snapshot")" "$base/ubuntu-inputs.tsv" || return 1
-    local base_digest
-    base_digest=$(awk -v name="$base_name" '$2 == name {print $1}' "$base/SHA256SUMS") || return 1
-    check_hash "$base_digest" "$base/$base_name"
-    mkdir -p "$mountpoint"
-    if ! mount -t ext4 -o loop,ro,noload,offset=272629760 "$base/$base_name" "$mountpoint"; then
-        printf '%s\n' "Rebuilding the signed userspace because the base image could not be mounted"
-        return 1
-    fi
-    if [[ -e "$mountpoint/var/lib/rdkx5/console-provisioned" ]]; then
-        umount "$mountpoint" || die "Could not unmount the base image"
-        return 1
-    fi
-    rsync -aHAX --numeric-ids --exclude='/boot/' --exclude='/usr/lib/modules/' \
-        -- "$mountpoint/" "$rootfs/" || die "Could not copy the verified base userspace"
-    umount "$mountpoint" || die "Could not unmount the base image"
-    install -d -- "$rootfs/boot/config" "$rootfs/lib/modules" ||
-        die "Could not prepare boot and module directories"
-    install -m 0644 -- "$base/ubuntu-packages.tsv" "$stage/ubuntu-packages.tsv" ||
-        die "Could not copy the base package manifest"
-}
-
 pack_sd() {
     local rootfs=$1 image=$2 stage=$3
     local alignment=4194304 config_size=268435456 root_start root_size root_used
@@ -227,8 +196,10 @@ build_image() (
     (cd "$kernel" && sha256sum --check --quiet kernel.sha256)
     shopt -s nullglob
     local patches=(patches/*.patch)
-    [[ $(<"$kernel/kernel.inputs") == "$(sha256sum config/sources.tsv "${patches[@]}")" ]] ||
-        die "Kernel was built from a different source or patch set"
+    local kernel_inputs
+    kernel_inputs=$(sha256sum config/sources.tsv "${patches[@]}" scripts/kernel.sh scripts/peripherals.sh)
+    [[ $(<"$kernel/kernel.inputs") == "$kernel_inputs" ]] ||
+        die "Rebuild the $profile kernel with the current sources, patches, and build scripts"
     mkdir -p -- "$output"
     exec 8>"$work/image.lock"
     flock -x 8
@@ -242,13 +213,9 @@ build_image() (
     name=rdkx5-ubuntu-26.04.1-arm64-$profile
     image=$artifacts/$name.img
     mkdir -p -- "$rootfs" "$artifacts"
-    if [[ "$profile" == peripherals && -z "$provision" ]] && reuse_base_rootfs "$rootfs" "$stage"; then
-        chroot "$rootfs" groupadd --system rdkx5-bpu
-    else
-        tar --extract --gzip --same-owner --same-permissions --xattrs --acls \
-            --file "$inputs/$ubuntu_tar" --directory "$rootfs"
-        (configure_rootfs "$rootfs" "$stage" "$profile" "$provision")
-    fi
+    tar --extract --gzip --same-owner --same-permissions --xattrs --acls \
+        --file "$inputs/$ubuntu_tar" --directory "$rootfs"
+    (configure_rootfs "$rootfs" "$stage" "$profile" "$provision")
     rsync -a --chown=root:root -- "$kernel/boot/" "$rootfs/boot/"
     install -d -- "$rootfs/lib/modules"
     rsync -a --chown=root:root -- "$kernel/lib/modules/" "$rootfs/lib/modules/"
@@ -271,7 +238,7 @@ build_image() (
     for patch_file in "${patches[@]}"; do
         awk 'NR == 1 && $1 == "From" {print $2}' "$patch_file"
     done > "$artifacts/kernel-stable-commits.txt"
-    printf '%s\t%s\n' "$ubuntu_tar" "$ubuntu_sha" snapshot "$snapshot" > "$artifacts/ubuntu-inputs.tsv"
+    printf '%s\t%s\n' "$ubuntu_tar" "$ubuntu_sha" archive "$ubuntu_archive" > "$artifacts/ubuntu-inputs.tsv"
     (cd "$artifacts" && sha256sum -- "$name.img" "$name.img.zst" > SHA256SUMS)
 
     RDK_IMAGE_PROFILE=$profile RDK_IMAGE_PROVISION=$provision \

@@ -1,0 +1,14 @@
+From 12653ec36112ab55fa06c01db7c4432653d30a8d Mon Sep 17 00:00:00 2001
+From: Qu Wenruo <wqu@suse.com>
+Subject: [PATCH] btrfs: avoid using fixed char array size for tree names
+
+Use pointers to the string literals so that all tree names have a NUL
+terminator, including BLOCK_GROUP_TREE.
+
+--- a/fs/btrfs/print-tree.c
++++ b/fs/btrfs/print-tree.c
+@@ -11,3 +11,3 @@
+ 	u64 id;
+-	char name[16];
++	const char *name;
+ };

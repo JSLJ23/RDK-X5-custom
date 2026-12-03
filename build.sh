@@ -11,7 +11,7 @@ ubuntu_release=https://cdimages.ubuntu.com/ubuntu-base/releases/26.04.1/release
 ubuntu_tar=ubuntu-base-26.04.1-base-arm64.tar.gz
 ubuntu_sha=5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd
 ubuntu_signer=843938DF228D22F7B3742BC0D94AA3F0EFE21092
-snapshot=20261202T000000Z
+ubuntu_archive=https://ports.ubuntu.com/ubuntu-ports
 
 die() {
     printf '%s\n' "$*" >&2

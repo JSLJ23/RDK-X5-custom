@@ -1,0 +1,10 @@
+Subject: [PATCH] gc8000l: declare _QuerySignal with its status return type
+
+The implementation and callers use gceSTATUS, including error values.
+Match the declaration to that type.
+
+--- a/drivers/misc/verisilicon/gc8000l/hal/os/linux/kernel/gc_hal_kernel_linux.h
++++ b/drivers/misc/verisilicon/gc8000l/hal/os/linux/kernel/gc_hal_kernel_linux.h
+@@ -325 +325 @@
+-gctBOOL _QuerySignal(gckOS Os, gctSIGNAL Signal);
++gceSTATUS _QuerySignal(gckOS Os, gctSIGNAL Signal);

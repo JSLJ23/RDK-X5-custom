@@ -1,0 +1,40 @@
+Subject: [PATCH] staging: fix Realtek RTL8723DU and RTL8852BS builds with GCC 16
+
+Retain address warnings without treating them as errors in these vendor
+drivers. The warnings flag existing array and member address checks that
+need a separate driver review. Correct the RTL8852BS enum declarations and
+include guard.
+
+--- a/drivers/staging/rtl8723du/Makefile
++++ b/drivers/staging/rtl8723du/Makefile
+@@ -1,4 +1,5 @@
+ EXTRA_CFLAGS += $(USER_EXTRA_CFLAGS)
++EXTRA_CFLAGS += -Wno-error=address
+ EXTRA_CFLAGS += -O1
+ #EXTRA_CFLAGS += -O3
+ #EXTRA_CFLAGS += -Wall
+--- a/drivers/staging/rtl8852bs/Makefile
++++ b/drivers/staging/rtl8852bs/Makefile
+@@ -1,4 +1,5 @@
+ EXTRA_CFLAGS += $(USER_EXTRA_CFLAGS)
++EXTRA_CFLAGS += -Wno-error=address
+ EXTRA_CFLAGS += -O1
+ #EXTRA_CFLAGS += -O3
+ #EXTRA_CFLAGS += -Wall
+--- a/drivers/staging/rtl8852bs/phl/hal_g6/phy/bb/halbb_physts.h
++++ b/drivers/staging/rtl8852bs/phl/hal_g6/phy/bb/halbb_physts.h
+@@ -768,4 +768,5 @@
+ 			  bool is_cck_rate, bool is_ie8_valid);
+-void halbb_physts_ie_bitmap_set(struct bb_info *bb, u32 ie_page, u32 bitmap);
+-u32 halbb_physts_ie_bitmap_get(struct bb_info *bb, u32 ie_page);
++void halbb_physts_ie_bitmap_set(struct bb_info *bb, enum bb_physts_bitmap_t ie_page,
++			       u32 bitmap);
++u32 halbb_physts_ie_bitmap_get(struct bb_info *bb, enum bb_physts_bitmap_t ie_page);
+ void halbb_physts_ie_bitmap_en(struct bb_info *bb, enum bb_physts_bitmap_t type,
+--- a/drivers/staging/rtl8852bs/phl/hal_g6/phy/rf/halrf_8852b/halrf_ops_rtl8852b.h
++++ b/drivers/staging/rtl8852bs/phl/hal_g6/phy/rf/halrf_8852b/halrf_ops_rtl8852b.h
+@@ -25,3 +25,3 @@
+ #ifndef __HALRF_OPS_RTL8852B_H__
+-#define __HALRF_OPS_RTL8852B__
++#define __HALRF_OPS_RTL8852B_H__
+ #ifdef RF_8852B_SUPPORT

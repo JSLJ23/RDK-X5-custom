@@ -1,0 +1,14 @@
+Subject: [PATCH] goodix: remove unreachable polling cleanup in config check
+
+The address of the client's IRQ field is always non-null. The config check
+has never cancelled polling through this condition.
+
+--- a/drivers/input/touchscreen/goodix.c
++++ b/drivers/input/touchscreen/goodix.c
+@@ -601,6 +601 @@
+-	if (!(&ts->client->irq)) {
+-		del_timer(&ts->timer);
+-		cancel_work_sync(&ts->work_i2c_poll);
+-	}
+-
+ 	return 0;

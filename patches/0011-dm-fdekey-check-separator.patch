@@ -1,0 +1,12 @@
+Subject: [PATCH] dm-fdekey: check for a missing separator before incrementing
+
+Test the result of strstr() directly and only advance the pointer after
+finding the key separator.
+
+--- a/drivers/md/dm-fdekey.c
++++ b/drivers/md/dm-fdekey.c
+@@ -113,3 +113,3 @@
+ 	tmp = strstr(key, ":");
+-	if (! (tmp + 1)) {
++	if (!tmp) {
+ 		return -1;

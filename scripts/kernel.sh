@@ -4,15 +4,18 @@ build_kernel() (
     local profile=${PROFILE:-base}
     [[ "$profile" == base || "$profile" == peripherals ]] || die "Unknown profile: $profile"
     local cross=${CROSS_COMPILE:-aarch64-linux-gnu-}
-    local compiler=${KERNEL_CC:-${cross}gcc-11}
+    local compiler=${KERNEL_CC:-${cross}gcc-16}
     require make patch tar bison flex bc depmod flock "${cross}ld" "$compiler"
-    local source_dir=$work/kernel-source kernel_dir=$work/kernel/$profile
+    local kernel_dir=$work/kernel/$profile
     local build_dir=$kernel_dir/objects artifact=$kernel_dir/artifact
-    local source_lock source_stamp=$source_dir/.rdkx5-inputs
+    local source_lock source_id source_dir source_stamp
     local stage="" candidate="" patch_file
     shopt -s nullglob
     local patches=(patches/*.patch)
     source_lock=$(sha256sum config/sources.tsv "${patches[@]}")
+    source_id=$(printf '%s\n' "$source_lock" | sha256sum)
+    source_dir=$work/kernel-source-${source_id%% *}
+    source_stamp=$source_dir/.rdkx5-inputs
     mkdir -p -- "$work" "$build_dir"
     exec 9>"$work/kernel.lock"
     flock -x 9
@@ -26,6 +29,10 @@ build_kernel() (
         if [[ "$profile" == peripherals ]]; then
             extract_source x5-hobot-drivers "$stage/hobot-drivers"
         fi
+        # Normalize the vendor's CRLF headers before applying the Realtek patch.
+        local realtek_phy=$stage/linux/drivers/staging/rtl8852bs/phl/hal_g6/phy
+        sed -i 's/\r$//' "$realtek_phy/bb/halbb_physts.h" \
+            "$realtek_phy/rf/halrf_8852b/halrf_ops_rtl8852b.h"
         for patch_file in "${patches[@]}"; do
             patch --directory "$stage/linux" --batch --forward --fuzz=0 --no-backup-if-mismatch -p1 < "$patch_file"
         done
@@ -38,9 +45,6 @@ build_kernel() (
         extract_source x5-hobot-drivers "$source_dir/hobot-drivers"
     fi
 
-    local compiler_version
-    compiler_version=$("$compiler" -dumpversion)
-    [[ "${compiler_version%%.*}" == 11 ]] || die "The X5 kernel build expects GCC 11"
     local kbuild=(make -C "$source_dir/linux" O="$build_dir"
         ARCH=arm64 CROSS_COMPILE="$cross" CC="$compiler" DTC_FLAGS=-@)
     export KBUILD_BUILD_USER=rdkx5 KBUILD_BUILD_HOST=builder
@@ -91,6 +95,7 @@ build_kernel() (
     install -m 0644 -- "$build_dir/.config" "$candidate/kernel.config"
     printf '%s\n' "$release" > "$candidate/kernel.release"
     printf '%s\n' "$source_lock" > "$candidate/kernel.inputs"
+    sha256sum scripts/kernel.sh scripts/peripherals.sh >> "$candidate/kernel.inputs"
     "$compiler" --version > "$candidate/toolchain.txt"
     "${cross}ld" --version >> "$candidate/toolchain.txt"
     (cd "$candidate" && find boot lib -type f -print0 | sort -z | xargs -0 sha256sum > kernel.sha256)

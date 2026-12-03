@@ -1,15 +1,15 @@
 # Security review
 
-The candidates have passed host-side image checks. The 3 December 2026
-Canonical offline package scan for both profiles reported zero high or
-critical matches, 114 medium, seven low, and 11 negligible. The results apply
-to the installed Ubuntu packages and the scanned feed. The custom X5 kernel
-and opaque components require their own review.
+The 3 December 2026 candidates passed host-side image checks. The Canonical
+offline package scan for those builds reported zero high or critical matches,
+114 medium, seven low, and 11 negligible. The results apply to the installed
+Ubuntu packages and the scanned feed. The custom X5 kernel and opaque
+components require their own review.
 
 ## Build controls
 
 - Verify the Ubuntu Base digest against Canonical's signed checksum and the
-  pinned signing key fingerprint. APT verifies signed snapshot indices and
+  pinned signing key fingerprint. APT verifies signed archive indices and
   package digests.
 - Pin vendor repositories to a commit and archive SHA-256. The X5 kernel
   commit is unsigned upstream.
