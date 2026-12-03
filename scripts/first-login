@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+state=/var/lib/rdkx5
+if account=$(getent passwd rdk); then
+    if [ "$(id -u rdk)" -lt 1000 ] ||
+        [ "$(printf '%s\n' "$account" | cut -d: -f6)" != /home/rdk ]; then
+        printf '%s\n' 'Existing rdk account does not match the first-login configuration' >&2
+        exit 1
+    fi
+else
+    useradd --create-home --shell /bin/bash rdk
+fi
+
+printf '\nSet the password for the local rdk administrator.\n'
+until passwd rdk; do
+    printf '\nPassword setup did not finish. Try again.\n'
+    sleep 1
+done
+usermod -aG sudo rdk
+if getent group rdkx5-bpu >/dev/null; then
+    usermod -aG rdkx5-bpu rdk
+fi
+install -d -m 0755 "$state"
+touch "$state/console-provisioned"

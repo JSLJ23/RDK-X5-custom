@@ -1,0 +1,20 @@
+[Unit]
+Description=Set up the local RDK X5 administrator on the serial console
+ConditionPathExists=!/var/lib/rdkx5/console-provisioned
+After=systemd-user-sessions.service dev-ttyS0.device
+Requires=dev-ttyS0.device
+Before=serial-getty@ttyS0.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rdkx5-first-login
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

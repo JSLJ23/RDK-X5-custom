@@ -1,0 +1,1 @@
+KERNEL=="bpu|bpu_core[0-9]*|ion|hbmem_pac*", GROUP="rdkx5-bpu", MODE="0660"

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+runtime=/usr/lib/rdkx5
+export LD_LIBRARY_PATH=$runtime
+exec "$runtime/bpu-smoke" "$runtime/model.bin" "$runtime/fixture.nv12"

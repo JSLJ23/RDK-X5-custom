@@ -1,0 +1,11 @@
+# Local build inputs, work files, and generated candidates.
+/.build/
+/dist/
+rdkx5-*.img
+rdkx5-*.img.zst
+
+# Local tool state and Python bytecode.
+/.agents/
+/.aws/
+/.codex/
+__pycache__/
