@@ -95,6 +95,8 @@ usage() {
     cat <<USAGE
 Usage: $0 {fetch|kernel|image [--provision]|audit}
 
+Run these stages inside the Ubuntu QEMU guest described in README.md.
+
   fetch   Download and verify pinned build inputs.
   kernel  Cross-compile the X5 kernel and profile assets as a regular user.
   image   Assemble a microSD candidate as root in the build VM.

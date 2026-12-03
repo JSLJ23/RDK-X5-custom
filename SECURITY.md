@@ -33,19 +33,22 @@ components require their own review.
 | BPU user libraries | `libcnn_intf.so.1` and `libdnn.so` import `system()`. Static review found a process-signalling command and diagnostic snapshot shell calls in `libcnn_intf.so.1`. Verify when those paths run. The smoke test runs as the board administrator in a private network namespace. |
 | X5 kernel and vendor source | Reconcile the vendor delta with Linux 6.1 stable fixes and vendor advisories, including applicable high and critical CVEs. |
 
-## Repeat the host audit
+## Repeat the image audit in the VM
 
-Run `./build.sh audit` for the base profile or
-`PROFILE=peripherals ./build.sh audit` for the peripheral profile. The audit
-verifies image checksums, partition layout, filesystem integrity, and boot
-files.
+From the guest checkout, run `./build.sh audit` for the base profile or
+`PROFILE=peripherals ./build.sh audit` for the peripheral profile. Set
+`OUTPUT_DIR` to the directory used for image assembly
+(`.build/personalized` in the README walkthrough). The audit verifies image
+checksums, partition layout, filesystem integrity, and boot files.
 
-For the Ubuntu package scan, install `openscap-scanner` and download and
-decompress the [Canonical Resolute CVE OVAL feed](https://security-metadata.canonical.com/oval/com.ubuntu.resolute.cve.oval.xml.bz2).
+For the Ubuntu package scan, install `openscap-scanner` in the guest and
+download and decompress the
+[Canonical Resolute CVE OVAL feed](https://security-metadata.canonical.com/oval/com.ubuntu.resolute.cve.oval.xml.bz2).
 Pass its absolute path to the audit command.
 
 ```bash
-OVAL_FILE="$PWD/.build/resolute-cve.oval.xml" ./build.sh audit
+PROFILE=peripherals OUTPUT_DIR=.build/personalized \
+  OVAL_FILE="$PWD/.build/resolute-cve.oval.xml" ./build.sh audit
 ```
 
 Each profile's output includes `audit.md`, raw OpenSCAP results, the feed
