@@ -1,0 +1,13 @@
+[Unit]
+Description=Expand the RDK X5 root filesystem on the microSD card
+ConditionPathExists=!/var/lib/rdkx5/root-grown
+ConditionPathIsReadWrite=/
+After=local-fs.target
+Before=ssh.service serial-getty@ttyS0.service rdkx5-first-login.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rdkx5-grow-root
+
+[Install]
+WantedBy=multi-user.target

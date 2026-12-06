@@ -9,3 +9,6 @@ rdkx5-*.img.zst
 /.aws/
 /.codex/
 __pycache__/
+
+# Security audit outputs
+*audit*

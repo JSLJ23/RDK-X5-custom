@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+
+# The bootloader can expose the root device as /dev/root. Resolve it by number.
+root_info=$(findmnt --mountpoint / --noheadings --raw --output FSTYPE,MAJ:MIN)
+read -r filesystem device_number <<< "$root_info"
+if [[ $filesystem != ext4 || ! $device_number =~ ^[0-9]+:[0-9]+$ ]]; then
+    echo 'Root filesystem expansion requires an ext4 root on a microSD card.' >&2
+    exit 1
+fi
+
+root_device=$(readlink -e -- "/sys/dev/block/$device_number")
+partition=${root_device##*/}
+if [[ ! $partition =~ ^mmcblk[0-9]+p2$ ]]; then
+    echo 'Root filesystem expansion requires partition 2 of a microSD card.' >&2
+    exit 1
+fi
+disk=${partition%p2}
+if [[ $(<"/sys/class/block/$disk/device/type") != SD ]]; then
+    echo "Root disk /dev/$disk is not an SD card." >&2
+    exit 1
+fi
+
+# growpart returns 1 when the partition already uses the available space.
+grow_status=0
+growpart --update=on "/dev/$disk" 2 || grow_status=$?
+if (( grow_status > 1 )); then
+    exit "$grow_status"
+fi
+
+# A retry can encounter an expanded table even if the kernel still has the old size.
+table_size=$(partx --nr 2 --noheadings --raw --output SECTORS "/dev/$disk")
+kernel_size=$(blockdev --getsz "/dev/$partition")
+if [[ ! $table_size =~ ^[1-9][0-9]*$ || $kernel_size != "$table_size" ]]; then
+    echo 'The kernel has not picked up the root partition size. Reboot to retry expansion.' >&2
+    exit 1
+fi
+
+resize2fs "/dev/$partition"
+install -d -m 0755 /var/lib/rdkx5
+touch /var/lib/rdkx5/root-grown

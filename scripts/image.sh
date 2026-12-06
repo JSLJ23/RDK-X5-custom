@@ -63,12 +63,22 @@ APT
     local packages=(
         ca-certificates systemd-sysv udev dbus dbus-user-session systemd-resolved \
         systemd-timesyncd sudo kmod iproute2 iputils-ping network-manager \
-        wpasupplicant wireless-regdb v4l-utils e2fsprogs libstdc++6
+        wpasupplicant wireless-regdb v4l-utils libstdc++6 \
+        cloud-guest-utils fdisk util-linux e2fsprogs
     )
     if [[ -n "$provision" ]]; then
         packages+=(openssh-server)
     fi
     "${apt[@]}" -y --no-install-recommends install "${packages[@]}"
+    chroot "$rootfs" /bin/sh -c '
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        for tool in growpart sfdisk findmnt partx blockdev resize2fs; do
+            command -v "$tool" >/dev/null || {
+                printf "Missing root expansion tool in image: %s\n" "$tool" >&2
+                exit 1
+            }
+        done
+    '
     chroot "$rootfs" passwd -l root
     if [[ "$profile" == peripherals ]]; then
         chroot "$rootfs" groupadd --system rdkx5-bpu
@@ -98,8 +108,11 @@ APT
 LLMNR=no
 MulticastDNS=no
 RESOLVED
+    install -D -m 0755 scripts/grow-root "$rootfs/usr/local/sbin/rdkx5-grow-root"
+    install -D -m 0644 config/rdkx5-grow-root.service \
+        "$rootfs/etc/systemd/system/rdkx5-grow-root.service"
     systemctl --root="$rootfs" enable NetworkManager.service systemd-resolved.service \
-        systemd-timesyncd.service serial-getty@ttyS0.service
+        systemd-timesyncd.service serial-getty@ttyS0.service rdkx5-grow-root.service
     if [[ -n "$provision" ]]; then
         provision_rootfs "$rootfs" "$profile"
     else

@@ -201,9 +201,11 @@ For the peripherals build, the Rufus file on the host is
 2. Select a spare microSD card of at least 16 GB. Check the device in Rufus
    before writing.
 3. With the board powered off, insert the card. If using Ethernet, plug in the
-   network cable. Power on the board. On first boot, the board attempts to
-   join the saved Wi-Fi network if configured, uses DHCP to get an IP address,
-   and generates its SSH host keys.
+   network cable. Power on the board. On first boot, the root partition and
+   filesystem expand to use the available space on the microSD card using
+   tools already installed in the image. The board also attempts to join the
+   saved Wi-Fi network if configured, uses DHCP to get an IP address, and
+   generates its SSH host keys.
 4. Find `rdkx5` in your router's DHCP leases. From your computer on the same
    network, connect using your configured username and the board's IP address.
 
@@ -211,10 +213,12 @@ For the peripherals build, the Rufus file on the host is
 ssh yourname@BOARD_IP
 ```
 
-Enter your account password for SSH. From the SSH session, run
-`nmcli device status` to check the network and `sudo apt-get update` to verify
-access to the signed Ubuntu feeds. Use `sudo -i` with the same account password
-when you need a root shell.
+Enter your account password for SSH. From the SSH session, run `df -h /` to
+check the expanded root filesystem. If expansion fails, check
+`sudo journalctl -b -u rdkx5-grow-root.service`. Run `nmcli device status` to
+check the network and `sudo apt-get update` to verify access to the signed
+Ubuntu feeds. Use `sudo -i` with the same account password when you need a root
+shell.
 
 To roll back, power off and put the stock microSD card back in the board.
 
